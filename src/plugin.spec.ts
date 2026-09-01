@@ -5,6 +5,8 @@ import {
   outlineNumberingPlugin,
   OUTLINE_NUMBERING_KEY,
   OutlineNumberingStrategy,
+  numberEveryItem,
+  skipCardOnlyItems,
 } from './plugin';
 import { alphanumericStrategy } from './strategies';
 
@@ -34,10 +36,17 @@ const schema = new Schema({
       content: 'block+',
       toDOM: () => ['blockquote', 0],
     },
+    // A card: a BLOCK that is not a textblock and not a list — a citation, a
+    // callout, an embed. The shape the default `skipItem` exists to recognise.
+    card: {
+      group: 'block',
+      content: 'text*',
+      toDOM: () => ['div', { class: 'card' }, 0],
+    },
   },
 });
 
-const { doc, paragraph, text, orderedList, bulletList, listItem, blockquote } = schema.nodes;
+const { doc, paragraph, text, orderedList, bulletList, listItem, blockquote, card } = schema.nodes;
 
 function p(body: string): PMNode {
   return paragraph.create(null, body ? schema.text(body) : null);
@@ -56,6 +65,15 @@ function bq(...children: PMNode[]): PMNode {
 }
 function d(...children: PMNode[]): PMNode {
   return doc.create(null, children);
+}
+function cardNode(body = 'a source'): PMNode {
+  return card.create(null, schema.text(body));
+}
+/** A row holding only a card: the empty leading paragraph is structural, since
+ *  `listItem` content is `paragraph block*`. This is the shape a citation drop
+ *  actually produces. */
+function cardRow(body = 'a source'): PMNode {
+  return listItem.create(null, [p(''), cardNode(body)]);
 }
 
 function spyStrategy(): OutlineNumberingStrategy & { calls: Array<[number, number]> } {
@@ -433,5 +451,79 @@ describe('computeDecorations — continueAcrossNodeTypes', () => {
     });
     const markers = extractMarkers(OUTLINE_NUMBERING_KEY.getState(state)!).map((x) => x.marker);
     expect(markers).toEqual(['I.', 'II.', 'III.', 'IV.']);
+  });
+});
+
+describe('computeDecorations — skipItem (default: skipCardOnlyItems)', () => {
+  it('does not number a card-only row', () => {
+    const set = computeDecorations(d(ol(item('one'), cardRow(), item('two'))),
+      alphanumericStrategy);
+    const markers = extractMarkers(set).map((m) => m.marker);
+    // The card row takes no marker, and — the point of the report — does not
+    // consume the number either: the row after it is II, not III.
+    expect(markers).toEqual(['I.', undefined, 'II.']);
+  });
+
+  it('still numbers a row that has words AND a card', () => {
+    const withText = listItem.create(null, [p('Methods'), cardNode()]);
+    const set = computeDecorations(d(ol(item('one'), withText, item('two'))),
+      alphanumericStrategy);
+    expect(extractMarkers(set).map((m) => m.marker)).toEqual(['I.', 'II.', 'III.']);
+  });
+
+  it('still numbers an EMPTY row someone is about to type into', () => {
+    // The discriminator cannot be "has no text" — a new row has none either,
+    // and its number must not appear only once the first key lands.
+    const set = computeDecorations(d(ol(item('one'), item(''), item('two'))),
+      alphanumericStrategy);
+    expect(extractMarkers(set).map((m) => m.marker)).toEqual(['I.', 'II.', 'III.']);
+  });
+
+  it('still numbers a row whose only other child is a nested list', () => {
+    // A row that merely groups a sublist is a row, not a card.
+    const grouping = listItem.create(null, [p(''), ol(item('inner'))]);
+    const set = computeDecorations(d(ol(item('one'), grouping, item('two'))),
+      alphanumericStrategy);
+    const markers = extractMarkers(set).map((m) => m.marker);
+    expect(markers.filter((m) => m !== undefined)).toEqual(['I.', 'II.', 'A.', 'III.']);
+  });
+
+  it('keeps the depth attribute on a skipped row so it stays indented', () => {
+    const set = computeDecorations(d(ol(cardRow())), alphanumericStrategy);
+    const decos = extractMarkers(set);
+    expect(decos.length).toBe(1);
+    expect(decos[0].depth).toBe('0');
+    expect(decos[0].marker).toBeUndefined();
+  });
+
+  it('still numbers a list nested INSIDE a skipped row', () => {
+    const nested = listItem.create(null, [p(''), cardNode(), ol(item('inner'))]);
+    const set = computeDecorations(d(ol(nested)), alphanumericStrategy);
+    const markers = extractMarkers(set).map((m) => m.marker);
+    expect(markers).toContain('A.');
+  });
+
+  it('numbers every row when numberEveryItem is passed', () => {
+    const set = computeDecorations(d(ol(item('one'), cardRow(), item('two'))),
+      alphanumericStrategy, true, false, [], numberEveryItem);
+    expect(extractMarkers(set).map((m) => m.marker)).toEqual(['I.', 'II.', 'III.']);
+  });
+
+  it('takes a caller predicate over the default', () => {
+    // A consumer that knows its own schema can be exact where the default
+    // generalises — here, skip the second row whatever it holds.
+    const skipSecond = (_item: any, info: any) => info.index === 1;
+    const set = computeDecorations(d(ol(item('one'), item('two'), item('three'))),
+      alphanumericStrategy, true, false, [], skipSecond);
+    expect(extractMarkers(set).map((m) => m.marker)).toEqual(['I.', undefined, 'II.']);
+  });
+
+  it('reports depth, pos and index to the predicate', () => {
+    const seen: any[] = [];
+    computeDecorations(d(ol(item('one'), item('two'))), alphanumericStrategy,
+      true, false, [], (_i: any, info: any) => { seen.push({ ...info }); return false; });
+    expect(seen.map((s) => s.index)).toEqual([0, 1]);
+    expect(seen.every((s) => s.depth === 0)).toBe(true);
+    expect(seen[0].pos).toBeLessThan(seen[1].pos);
   });
 });
