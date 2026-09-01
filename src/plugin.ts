@@ -69,7 +69,7 @@ export interface OutlineNumberingPluginOptions {
    * embed. Such a row is a CONTAINER a reader does not count, and numbering it
    * makes the outline's own numbering disagree with what the reader sees.
    *
-   * Pass {@link numberEveryItem} for the pre-0.2 behaviour, or any predicate
+   * Pass {@link numberEveryItem} for the pre-0.4 behaviour, or any predicate
    * of your own — the item and its position are both supplied, so a consumer
    * that knows its own schema can be exact where the default has to generalise.
    */
@@ -133,7 +133,7 @@ export function skipCardOnlyItems(item: any): boolean {
   return leadingIsEmpty && hasOtherBlock;
 }
 
-/** The pre-0.2 behaviour: every listItem takes a number. Pass as `skipItem`. */
+/** The pre-0.4 behaviour: every listItem takes a number. Pass as `skipItem`. */
 export function numberEveryItem(): boolean {
   return false;
 }

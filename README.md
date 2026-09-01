@@ -112,6 +112,24 @@ outlineNumberingPlugin({
 
 - **`strategy`** — any `OutlineNumberingStrategy`. Default: `alphanumericStrategy`.
 - **`descendThroughContainers`** — when `true` (default), ordered lists nested inside non-ordered containers (bullet lists, blockquotes, custom blocks) within a list item are discovered and numbered one level deeper than the enclosing item. When `false`, only ordered lists that are direct children of a list item are walked.
+- **`skipItem`** — `(item, {depth, pos, index}) => boolean`. A row this returns `true` for is passed over entirely: it takes no marker **and does not advance the counter**, so the row after it gets the number this one would have had. It keeps its `data-outline-depth`, and its children are still walked, so a nested list inside a skipped row still numbers. Default: `skipCardOnlyItems`.
+
+### `skipCardOnlyItems` — the default, and why it changed in 0.4.0
+
+**Breaking:** before 0.4.0 every `listItem` took a number. The default now passes over a row that holds no words of its own but does hold another, non-list block — a citation card, a callout, an embed. Such a row is a *container* a reader does not count, so numbering it makes the outline's numbering disagree with what the reader sees. Pass `numberEveryItem` as `skipItem` to restore the old behaviour exactly.
+
+The test is on the row's **leading child**, not on "does the row contain any text", and that distinction is load-bearing. A citation-style node typically declares `content: 'text*'`, so it *is* a textblock carrying text — the very shape a "row with no words" test reads as words. Since `listItem` content is `paragraph block*`, a row's first child is always its own structural paragraph, and whether *that* is empty is what separates a row someone wrote in from a row that is only a container.
+
+```
+listItem(paragraph("Methods"))              → numbered. Has words.
+listItem(paragraph(""))                     → numbered. An empty row someone is
+                                              about to type into must keep its
+                                              number, or it appears on keypress.
+listItem(paragraph(""), citation(…))        → SKIPPED. A card-only row.
+listItem(paragraph("Methods"), citation(…)) → numbered. The card is beside words.
+listItem(paragraph(""), orderedList(…))     → numbered. A row that only groups a
+                                              sublist is still a row.
+```
 
 ## API
 
@@ -123,6 +141,9 @@ import {
   OUTLINE_NUMBERING_KEY,    // PluginKey — use to read plugin state from other plugins
   OutlineNumberingStrategy,
   OutlineNumberingPluginOptions,
+  OutlineNumberingItemInfo,
+  skipCardOnlyItems,        // default skipItem predicate
+  numberEveryItem,          // pre-0.4 behaviour: every row numbers
   toRoman,
   toLetter,
   // ...all named strategies
