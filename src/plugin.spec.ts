@@ -591,3 +591,63 @@ describe('computeDecorations — numberHeadings', () => {
     expect(extractMarkers(OUTLINE_NUMBERING_KEY.getState(refreshed))).toEqual([{ depth: '0', marker: 'I.' }]);
   });
 });
+
+describe('computeDecorations — numberBlock (default: none)', () => {
+  const doc3 = () => d(ol(item('a'), item('b')), cardNode(), ol(item('c')));
+
+  it('default: a card between lists takes no number', () => {
+    const set = computeDecorations(doc3(), alphanumericStrategy, true, false, ['card']);
+    expect(extractMarkers(set).map((x) => x.marker)).toEqual(['I.', 'II.', 'III.']);
+  });
+
+  it('a numbered card takes the run\'s next number and the list after it continues', () => {
+    const set = computeDecorations(doc3(), alphanumericStrategy, true, false, ['card'],
+      skipCardOnlyItems, false, (node) => node.type.name === 'card');
+    expect(extractMarkers(set)).toEqual([
+      { depth: '0', marker: 'I.' },
+      { depth: '0', marker: 'II.' },
+      { depth: '0', marker: 'III.' },
+      { depth: '0', marker: 'IV.' },
+    ]);
+  });
+
+  it('a numbered card continues the run even when its type is not in continueAcrossNodeTypes', () => {
+    const set = computeDecorations(doc3(), alphanumericStrategy, true, false, [],
+      skipCardOnlyItems, false, (node) => node.type.name === 'card');
+    expect(extractMarkers(set).map((x) => x.marker)).toEqual(['I.', 'II.', 'III.', 'IV.']);
+  });
+
+  it('numbers a card one level below the heading above it, sharing the list counter', () => {
+    const set = computeDecorations(d(h(1, 'Intro'), ol(item('a')), cardNode(), ol(item('b'))),
+      alphanumericStrategy, true, false, ['card'], skipCardOnlyItems, true,
+      (node) => node.type.name === 'card');
+    expect(extractMarkers(set).map((x) => x.marker)).toEqual(['I.', 'A.', 'B.', 'C.']);
+  });
+
+  it('is not asked about nodes inside a list item', () => {
+    const asked: string[] = [];
+    computeDecorations(d(ol(cardRow())), alphanumericStrategy, true, false, [],
+      skipCardOnlyItems, false, (node) => { asked.push(node.type.name); return false; });
+    expect(asked).not.toContain('card');
+  });
+
+  it('renders an inline marker widget for a numbered block when renderMarkerInline is on', () => {
+    const set = computeDecorations(doc3(), alphanumericStrategy, true, true, ['card'],
+      skipCardOnlyItems, false, (node) => node.type.name === 'card');
+    const widgets = set.find().filter((x: any) => !x.type.attrs);
+    expect(widgets.length).toBe(4);
+  });
+
+  it('plugin reads numberBlock live on a refresh', () => {
+    let on = false;
+    const plugin = outlineNumberingPlugin({ continueAcrossNodeTypes: ['card'],
+      numberBlock: (node) => on && node.type.name === 'card' });
+    let state = EditorState.create({ doc: doc3(), plugins: [plugin] });
+    expect(extractMarkers(OUTLINE_NUMBERING_KEY.getState(state)!).map((x) => x.marker))
+      .toEqual(['I.', 'II.', 'III.']);
+    on = true;
+    state = state.apply(state.tr.setMeta(OUTLINE_NUMBERING_KEY, { refresh: true }));
+    expect(extractMarkers(OUTLINE_NUMBERING_KEY.getState(state)!).map((x) => x.marker))
+      .toEqual(['I.', 'II.', 'III.', 'IV.']);
+  });
+});

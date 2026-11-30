@@ -86,6 +86,18 @@ export interface OutlineNumberingPluginOptions {
    * recomputes without a document change.
    */
   numberHeadings: boolean | (() => boolean);
+  /**
+   * Decides whether a block that sits between lists, outside any list item, takes
+   * a number of its own — the run's next one, at the level of the lists around
+   * it — and carries the run on, so the list after it continues from its number:
+   *
+   *   [ol[1, 2], card, ol[3]]  →  I, II, III (card), IV
+   *
+   * Headings and orderedLists are never asked. Read on every recompute, so a
+   * consumer can toggle it at runtime with a `{ refresh: true }` meta, as for
+   * {@link numberHeadings}. Defaults to numbering no such block.
+   */
+  numberBlock: (node: any, info: { depth: number; pos: number }) => boolean;
 }
 
 /** Where a candidate listItem sits, supplied to {@link OutlineNumberingPluginOptions.skipItem}. */
@@ -165,9 +177,10 @@ export function outlineNumberingPlugin(
   const continueAcrossNodeTypes = options.continueAcrossNodeTypes ?? [];
   const skipItem = options.skipItem ?? skipCardOnlyItems;
   const numberHeadings = options.numberHeadings ?? false;
+  const numberBlock = options.numberBlock ?? (() => false);
   const headingsOn = () => (typeof numberHeadings === 'function' ? numberHeadings() : numberHeadings);
   const compute = (doc: any) =>
-    computeDecorations(doc, strategy, descendThroughContainers, renderMarkerInline, continueAcrossNodeTypes, skipItem, headingsOn());
+    computeDecorations(doc, strategy, descendThroughContainers, renderMarkerInline, continueAcrossNodeTypes, skipItem, headingsOn(), numberBlock);
 
   return new Plugin<DecorationSet>({
     key: OUTLINE_NUMBERING_KEY,
@@ -203,6 +216,7 @@ export function computeDecorations(
   continueAcrossNodeTypes: string[] = [],
   skipItem: (item: any, info: OutlineNumberingItemInfo) => boolean = skipCardOnlyItems,
   numberHeadings: boolean = false,
+  numberBlock: (node: any, info: { depth: number; pos: number }) => boolean = () => false,
 ): DecorationSet {
   const decorations: Decoration[] = [];
   const continueSet = new Set(continueAcrossNodeTypes);
@@ -252,6 +266,17 @@ export function computeDecorations(
         );
         if (renderMarkerInline) markerWidget(childPos + 1, markerText, `outline-heading-marker-${headingDepth}-${markerText}`);
         listDepth = headingDepth + 1;
+      } else if (!insideListItem && numberBlock(child, { depth: listDepth, pos: childPos })) {
+        // A numbered block takes the run's next number at the lists' level, and the run carries on past it.
+        const counter = headingsHere ? (levelCounters[listDepth] = (levelCounters[listDepth] ?? 0) + 1) : ++runCounter;
+        const markerText = strategy.format(counter, listDepth);
+        decorations.push(
+          Decoration.node(childPos, childPos + child.nodeSize, {
+            'data-outline-depth': String(listDepth),
+            'data-outline-marker': markerText,
+          }),
+        );
+        if (renderMarkerInline) markerWidget(childPos + 1, markerText, `outline-block-marker-${listDepth}-${counter}-${markerText}`);
       } else {
         if (!continueSet.has(child.type.name)) {
           runCounter = 0;
