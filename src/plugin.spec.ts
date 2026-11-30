@@ -15,6 +15,7 @@ const schema = new Schema({
   nodes: {
     doc: { content: 'block+' },
     paragraph: { group: 'block', content: 'inline*', toDOM: () => ['p', 0] },
+    heading: { group: 'block', content: 'inline*', attrs: { level: { default: 1 } }, toDOM: (n) => ['h' + n.attrs.level, 0] },
     text: { group: 'inline' },
     orderedList: {
       group: 'block',
@@ -62,6 +63,9 @@ function ul(...items: PMNode[]): PMNode {
 }
 function bq(...children: PMNode[]): PMNode {
   return blockquote.create(null, children);
+}
+function h(level: number, body: string): PMNode {
+  return schema.nodes.heading.create({ level }, schema.text(body));
 }
 function d(...children: PMNode[]): PMNode {
   return doc.create(null, children);
@@ -525,5 +529,65 @@ describe('computeDecorations — skipItem (default: skipCardOnlyItems)', () => {
     expect(seen.map((s) => s.index)).toEqual([0, 1]);
     expect(seen.every((s) => s.depth === 0)).toBe(true);
     expect(seen[0].pos).toBeLessThan(seen[1].pos);
+  });
+});
+
+describe('computeDecorations — numberHeadings', () => {
+  const on = (node: PMNode) =>
+    extractMarkers(computeDecorations(node, alphanumericStrategy, true, false, [], skipCardOnlyItems, true));
+
+  it('off by default: headings take no marker and a list after one starts at I.', () => {
+    const set = computeDecorations(d(h(2, 'Point'), ol(item('a'))), alphanumericStrategy);
+    expect(extractMarkers(set)).toEqual([{ depth: '0', marker: 'I.' }]);
+  });
+
+  it('numbers h1/h2/h3 as I./A./1. and resets a level under each new parent', () => {
+    expect(on(d(h(1, 'Intro'), h(2, 'One'), h(3, 'x'), h(3, 'y'), h(2, 'Two'), h(3, 'z'), h(1, 'Body'), h(2, 'Three'))).map((m) => m.marker))
+      .toEqual(['I.', 'A.', '1.', '2.', 'B.', '1.', 'II.', 'A.']);
+  });
+
+  it('starts a list one level below its heading', () => {
+    expect(on(d(h(2, 'Point'), ol(item('a'), item('b'))))).toEqual([
+      { depth: '1', marker: 'A.' },
+      { depth: '2', marker: '1.' },
+      { depth: '2', marker: '2.' },
+    ]);
+  });
+
+  it('shares one counter between a heading and the points at its level, so an h2 after h1 points continues them', () => {
+    expect(on(d(h(1, 'Intro'), ol(item('a'), item('b')), h(2, 'Next'), ol(item('c')))).map((m) => m.marker))
+      .toEqual(['I.', 'A.', 'B.', 'C.', '1.']);
+  });
+
+  it('keeps counting the points under one heading across a paragraph between them', () => {
+    expect(on(d(h(1, 'Intro'), ol(item('a')), p('a note'), ol(item('b')))).map((m) => m.marker))
+      .toEqual(['I.', 'A.', 'B.']);
+  });
+
+  it('numbers lists nested in a point one level deeper still', () => {
+    expect(on(d(h(1, 'Intro'), ol(item('a', ol(item('b'))))))).toEqual([
+      { depth: '0', marker: 'I.' },
+      { depth: '1', marker: 'A.' },
+      { depth: '2', marker: '1.' },
+    ]);
+  });
+
+  it('renders an inline marker widget on a heading when renderMarkerInline is on', () => {
+    const set = computeDecorations(d(h(1, 'Intro')), alphanumericStrategy, true, true, [], skipCardOnlyItems, true);
+    const widgets = set.find().filter((deco: any) => !deco.type.attrs);
+    expect(widgets.length).toBe(1);
+  });
+
+  it('plugin reads a function option and recomputes on a refresh meta without a doc change', () => {
+    let enabled = false;
+    const plugin = outlineNumberingPlugin({ numberHeadings: () => enabled });
+    const state = EditorState.create({ doc: d(h(1, 'Intro')), plugins: [plugin] });
+    expect(extractMarkers(OUTLINE_NUMBERING_KEY.getState(state))).toEqual([]);
+
+    enabled = true;
+    const untouched = state.apply(state.tr);
+    expect(extractMarkers(OUTLINE_NUMBERING_KEY.getState(untouched))).toEqual([]);
+    const refreshed = state.apply(state.tr.setMeta(OUTLINE_NUMBERING_KEY, { refresh: true }));
+    expect(extractMarkers(OUTLINE_NUMBERING_KEY.getState(refreshed))).toEqual([{ depth: '0', marker: 'I.' }]);
   });
 });

@@ -74,6 +74,18 @@ export interface OutlineNumberingPluginOptions {
    * that knows its own schema can be exact where the default has to generalise.
    */
   skipItem: (item: any, info: OutlineNumberingItemInfo) => boolean;
+  /**
+   * Numbers headings as outline levels: an h1 is depth 0 (I.), an h2 depth 1
+   * (A.), an h3 depth 2 (1.), each counter resetting under a new parent
+   * heading. An orderedList after a heading starts one level below it, so the
+   * points under an "A." heading read 1., 2., 3. Only headings outside list
+   * items count. Off by default.
+   *
+   * Pass a function to toggle it at runtime, then dispatch a transaction with
+   * `tr.setMeta(OUTLINE_NUMBERING_KEY, { refresh: true })` so the plugin
+   * recomputes without a document change.
+   */
+  numberHeadings: boolean | (() => boolean);
 }
 
 /** Where a candidate listItem sits, supplied to {@link OutlineNumberingPluginOptions.skipItem}. */
@@ -152,16 +164,20 @@ export function outlineNumberingPlugin(
   const renderMarkerInline = options.renderMarkerInline ?? false;
   const continueAcrossNodeTypes = options.continueAcrossNodeTypes ?? [];
   const skipItem = options.skipItem ?? skipCardOnlyItems;
+  const numberHeadings = options.numberHeadings ?? false;
+  const headingsOn = () => (typeof numberHeadings === 'function' ? numberHeadings() : numberHeadings);
+  const compute = (doc: any) =>
+    computeDecorations(doc, strategy, descendThroughContainers, renderMarkerInline, continueAcrossNodeTypes, skipItem, headingsOn());
 
   return new Plugin<DecorationSet>({
     key: OUTLINE_NUMBERING_KEY,
     state: {
       init(_, { doc }) {
-        return computeDecorations(doc, strategy, descendThroughContainers, renderMarkerInline, continueAcrossNodeTypes, skipItem);
+        return compute(doc);
       },
       apply(tr, decorationSet) {
-        if (tr.docChanged) {
-          return computeDecorations(tr.doc, strategy, descendThroughContainers, renderMarkerInline, continueAcrossNodeTypes, skipItem);
+        if (tr.docChanged || tr.getMeta(OUTLINE_NUMBERING_KEY)?.refresh) {
+          return compute(tr.doc);
         }
         return decorationSet.map(tr.mapping, tr.doc);
       },
@@ -186,9 +202,25 @@ export function computeDecorations(
   renderMarkerInline: boolean = false,
   continueAcrossNodeTypes: string[] = [],
   skipItem: (item: any, info: OutlineNumberingItemInfo) => boolean = skipCardOnlyItems,
+  numberHeadings: boolean = false,
 ): DecorationSet {
   const decorations: Decoration[] = [];
   const continueSet = new Set(continueAcrossNodeTypes);
+
+  /** The marker widget renderMarkerInline puts at the start of a numbered node. */
+  function markerWidget(pos: number, markerText: string, key: string) {
+    decorations.push(
+      Decoration.widget(pos, () => {
+        const span = document.createElement('span');
+        span.className = 'outline-marker';
+        span.setAttribute('aria-hidden', 'false');
+        span.setAttribute('data-outline-marker', markerText);
+        span.style.pointerEvents = 'none';
+        span.textContent = markerText;
+        return span;
+      }, { side: -1, key }),
+    );
+  }
 
   /** Walk a parent's children, handling orderedLists with run-counter
    *  continuity. The runCounter accumulates across consecutive
@@ -197,10 +229,29 @@ export function computeDecorations(
   function iterateChildren(parent: any, parentChildrenStart: number, depth: number, insideListItem: boolean) {
     let childOffset = 0;
     let runCounter = 0;
+    // With numberHeadings, headings and lists share one counter per depth, and a list starts one level below the last heading.
+    const headingsHere = numberHeadings && !insideListItem;
+    const levelCounters: number[] = [];
+    let listDepth = depth;
     parent.forEach((child: any) => {
       const childPos = parentChildrenStart + childOffset;
-      if (child.type.name === 'orderedList') {
-        runCounter = walkOrderedList(child, childPos, depth, runCounter);
+      if (child.type.name === 'orderedList' && headingsHere) {
+        levelCounters[listDepth] = walkOrderedList(child, childPos, listDepth, levelCounters[listDepth] ?? 0);
+      } else if (child.type.name === 'orderedList') {
+        runCounter = walkOrderedList(child, childPos, listDepth, runCounter);
+      } else if (headingsHere && child.type.name === 'heading') {
+        const headingDepth = depth + Math.max(0, (child.attrs?.level ?? 1) - 1);
+        levelCounters.length = headingDepth + 1;
+        levelCounters[headingDepth] = (levelCounters[headingDepth] ?? 0) + 1;
+        const markerText = strategy.format(levelCounters[headingDepth], headingDepth);
+        decorations.push(
+          Decoration.node(childPos, childPos + child.nodeSize, {
+            'data-outline-depth': String(headingDepth),
+            'data-outline-marker': markerText,
+          }),
+        );
+        if (renderMarkerInline) markerWidget(childPos + 1, markerText, `outline-heading-marker-${headingDepth}-${markerText}`);
+        listDepth = headingDepth + 1;
       } else {
         if (!continueSet.has(child.type.name)) {
           runCounter = 0;
@@ -268,24 +319,8 @@ export function computeDecorations(
         }),
       );
 
-      if (renderMarkerInline) {
-        // Widget at the start of the listItem renders the marker as part
-        // of the DOM so screen readers voice it as content. Pure rendering —
-        // not part of the document model, so copy/paste/transactions are
-        // unchanged. `side: -1` puts it before any inline content;
-        // `pointer-events: none` so clicks pass through to the listItem.
-        decorations.push(
-          Decoration.widget(itemPos + 1, () => {
-            const span = document.createElement('span');
-            span.className = 'outline-marker';
-            span.setAttribute('aria-hidden', 'false');
-            span.setAttribute('data-outline-marker', markerText);
-            span.style.pointerEvents = 'none';
-            span.textContent = markerText;
-            return span;
-          }, { side: -1, key: `outline-marker-${depth}-${counter}-${markerText}` }),
-        );
-      }
+      // Widget at the start of the listItem renders the marker as part of the DOM so screen readers voice it; `side: -1` puts it before any inline content.
+      if (renderMarkerInline) markerWidget(itemPos + 1, markerText, `outline-marker-${depth}-${counter}-${markerText}`);
 
       // Recurse into the listItem's children with depth+1, using the
       // same run-counter logic so nested adjacent orderedLists also

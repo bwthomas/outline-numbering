@@ -113,6 +113,7 @@ outlineNumberingPlugin({
 - **`strategy`** — any `OutlineNumberingStrategy`. Default: `alphanumericStrategy`.
 - **`descendThroughContainers`** — when `true` (default), ordered lists nested inside non-ordered containers (bullet lists, blockquotes, custom blocks) within a list item are discovered and numbered one level deeper than the enclosing item. When `false`, only ordered lists that are direct children of a list item are walked.
 - **`skipItem`** — `(item, {depth, pos, index}) => boolean`. A row this returns `true` for is passed over entirely: it takes no marker **and does not advance the counter**, so the row after it gets the number this one would have had. It keeps its `data-outline-depth`, and its children are still walked, so a nested list inside a skipped row still numbers. Default: `skipCardOnlyItems`.
+- **`numberHeadings`** — `boolean | () => boolean`. When on, headings outside list items are numbered as outline levels: `h1` at depth 0 (`I.`), `h2` at depth 1 (`A.`), `h3` at depth 2 (`1.`). An ordered list after a heading starts one level below it, and a heading shares its level's counter with the points there, so an `h2` after two points under an `h1` reads `C.`. Each level resets under a new parent heading. Pass a function to toggle it at runtime, then dispatch `tr.setMeta(OUTLINE_NUMBERING_KEY, { refresh: true })` to recompute without a document change. Default: `false`.
 
 ### `skipCardOnlyItems` — the default, and why it changed in 0.4.0
 
