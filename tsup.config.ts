@@ -10,7 +10,7 @@ export default defineConfig({
   sourcemap: true,
   clean: true,
   treeshake: true,
-  splitting: false,
+  splitting: true, // one shared chunk, so index and tiptap hold the same OUTLINE_NUMBERING_KEY
   external: [
     '@tiptap/core',
     'prosemirror-state',
